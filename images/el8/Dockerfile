@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM registry.access.redhat.com/ubi8/ubi-minimal:latest@sha256:4d017cb1be3b8696a6e61371a5e9e5979df879d13de9a9ff2675d43ba574bbec as build
+FROM registry.access.redhat.com/ubi8/ubi-minimal:latest@sha256:4d017cb1be3b8696a6e61371a5e9e5979df879d13de9a9ff2675d43ba574bbec AS build
 
 WORKDIR /work
 
@@ -27,7 +27,7 @@ COPY . /work
 
 RUN SEMODULE_BACKEND=policycoreutils make
 
-FROM registry.access.redhat.com/ubi8/ubi-minimal:latest@sha256:4d017cb1be3b8696a6e61371a5e9e5979df879d13de9a9ff2675d43ba574bbec
+FROM registry.access.redhat.com/ubi8/ubi-minimal:latest@sha256:4d017cb1be3b8696a6e61371a5e9e5979df879d13de9a9ff2675d43ba574bbec AS image
 
 # TODO(jaosorior): See if we can run this without root
 USER root

@@ -33,7 +33,7 @@ COPY . /work
 
 RUN GO=${GO_VERSION} make
 
-FROM registry.fedoraproject.org/fedora-minimal:45@sha256:a78b8b843762b9810b396c8790a4acf6d850b862b54ce8b788b9d5b99a2048f5
+FROM registry.fedoraproject.org/fedora-minimal:45@sha256:a78b8b843762b9810b396c8790a4acf6d850b862b54ce8b788b9d5b99a2048f5 AS image
 
 # TODO(jaosorior): See if we can run this without root
 USER root
