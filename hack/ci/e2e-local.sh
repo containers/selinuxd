@@ -31,8 +31,8 @@ make vagrant-up
 
 
 if [ -z "$E2E_SECURE" ]; then
-    echo "Spawning selinuxd in VM with tracing"
-    $RUN hack/ci/daemon-and-trace.sh
+    echo "Spawning selinuxd in VM"
+    $RUN hack/ci/daemon.sh
 else
     echo "Spawning selinuxd in VM with security features enabled"
     $RUN hack/ci/daemon-secure.sh

@@ -12,7 +12,7 @@ install them.
 Building
 ========
 
-Golang 1.15 and GNU make are required. In Fedora 33, the installation is a matter of doing:
+Go 1.26 or newer and GNU make are required. On Fedora, the installation is a matter of doing:
 
 ```
 $ sudo dnf install golang make libsemanage-devel policycoreutils

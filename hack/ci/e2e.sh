@@ -20,4 +20,9 @@ source /etc/profile.d/selinuxd-env.sh
 export SELINUXD_IS_CONTAINER="true"
 export SELINUXD_CONTAINER_NAME="$CONTAINER_NAME"
 
-make e2e
+# The binary comes from outside of the VM, see the e2e.test target of the
+# Makefile, and may have lost its executable bit on the way. It runs in the
+# directory of its package, like go test, the tests refer to ../data.
+chmod +x ./e2e.test
+cd tests/e2e
+../../e2e.test -test.timeout 40m -test.v -ginkgo.v

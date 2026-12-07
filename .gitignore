@@ -2,5 +2,6 @@ bin/selinuxdctl
 
 # e2e
 image.tar
+e2e.test
 .vagrant
 Vagrantfile

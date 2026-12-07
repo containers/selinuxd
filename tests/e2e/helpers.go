@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -20,13 +21,17 @@ var (
 )
 
 const (
-	// timeout for selinuxd to report it's ready
-	selinuxdReadyTimeout float64 = 320
+	// timeout for selinuxd to report it's ready, which installs the templates
+	// first, and semodule takes long on EL8
+	selinuxdReadyTimeout = 10 * time.Minute
 	// default time to wait for selinuxd do an operation
 	selinuxdTimeout = 10 * time.Minute
 	// default interval between operations
 	defaultInterval = 2 * time.Second
-	selinuxdDir     = "/etc/selinux.d"
+	// timeout of a single command, so that a hanging one fails its spec
+	// instead of the whole test binary
+	commandTimeout = 2 * time.Minute
+	selinuxdDir    = "/etc/selinux.d"
 )
 
 func initVars() {
@@ -50,7 +55,9 @@ func policyEventually(policy string) AsyncAssertion {
 }
 
 func do(cmd string, args ...string) string {
-	execcmd := exec.Command(cmd, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	execcmd := exec.CommandContext(ctx, cmd, args...)
 	output, err := execcmd.CombinedOutput()
 	Expect(err).ShouldNot(HaveOccurred(),
 		"The command '%s' shouldn't fail.\n- Arguments: %v\n- Output: %s", cmd, args, output)
@@ -64,15 +71,13 @@ func selinuxdctl(args ...string) string {
 	return do("podman", append([]string{"exec", selinuxdContainerName, "selinuxdctl"}, args...)...)
 }
 
-func waitForSelinuxdToBeReady(done Done) {
-	for {
-		isReady := selinuxdctl("is-ready")
-		if isReady == "yes" {
-			close(done)
-			return
-		}
-		time.Sleep(defaultInterval)
-	}
+// waitForSelinuxdToBeReady waits until selinuxd reports that it's ready and
+// fails the spec after selinuxdReadyTimeout. Ginkgo v2 no longer times out
+// nodes which take a Done channel.
+func waitForSelinuxdToBeReady() {
+	Eventually(func() string {
+		return selinuxdctl("is-ready")
+	}, selinuxdReadyTimeout, defaultInterval).Should(Equal("yes"))
 }
 
 func installPolicyFromReference(refPath, destPath string) {
@@ -87,7 +92,7 @@ func installPolicyFromReference(refPath, destPath string) {
 }
 
 func removePolicyIfPossible(policy string) {
-	if !CurrentGinkgoTestDescription().Failed {
+	if !CurrentSpecReport().Failed() {
 		By(fmt.Sprintf("Removing policy: %s", policy))
 		os.Remove(policy)
 	}

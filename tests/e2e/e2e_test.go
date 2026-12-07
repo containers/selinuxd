@@ -12,7 +12,7 @@ import (
 
 var _ = Describe("E2e", func() {
 	When("selinuxd is ready", func() {
-		BeforeEach(waitForSelinuxdToBeReady, selinuxdReadyTimeout)
+		BeforeEach(waitForSelinuxdToBeReady)
 
 		When("Installing a basic policy", func() {
 			var (

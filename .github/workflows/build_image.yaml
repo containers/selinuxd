@@ -6,54 +6,49 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  build-fedora:
-    name: Build Fedora image
-    runs-on: ubuntu-latest
-
+  build:
+    name: Build ${{ matrix.image }} image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: selinuxd-el8
+            containerfile: images/el8/Dockerfile
+          - image: selinuxd-el9
+            containerfile: images/el9/Dockerfile
+          - image: selinuxd-el10
+            containerfile: images/el10/Dockerfile
+          - image: selinuxd-fedora
+            containerfile: images/fedora/Dockerfile
     steps:
-    - uses: actions/checkout@v3
-
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-fedora
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/fedora/Dockerfile
-
-  build-el8:
-    name: Build EL8 image
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v3
-
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-el8
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/el8/Dockerfile
-
-  build-el9:
-    name: Build EL9 image
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v3
-
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-el9
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/el9/Dockerfile
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up qemu
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64,ppc64le
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Exports the images without pushing them, so that the exporter runs as
+      # well. The layers get cached per image, the package installation of the
+      # emulated architectures takes the longest.
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          platforms: linux/amd64,linux/arm64,linux/ppc64le
+          tags: quay.io/security-profiles-operator/${{ matrix.image }}:${{ github.sha }}
+          outputs: type=image,oci-mediatypes=true,push=false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

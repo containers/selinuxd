@@ -27,6 +27,7 @@ const (
 var (
 	errModuleNotInstalled    = fmt.Errorf("the module wasn't installed")
 	errModuleInstalled       = fmt.Errorf("the module was installed when it shouldn't")
+	errModulesListed         = fmt.Errorf("expected zero modules")
 	errInstallNotPerfomedYet = fmt.Errorf("install action not performed yet")
 )
 
@@ -56,8 +57,9 @@ func removePolicy(module, path string, t *testing.T) {
 func getHTTPClient(sockpath string) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return net.Dial("unix", sockpath)
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var dialer net.Dialer
+				return dialer.DialContext(ctx, "unix", sockpath)
 			},
 		},
 	}
@@ -79,21 +81,10 @@ func TestDaemon(t *testing.T) {
 		t.Fatalf("Couldn't initialize logger: %s", err)
 	}
 
-	moddir := filepath.Join(os.TempDir(), "semodtest")
-	err = os.Mkdir(moddir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating temporary directory: %s", err)
-	}
-	defer os.RemoveAll(moddir) // clean up
-
-	dir := filepath.Join(os.TempDir(), "selinuxd")
-	err = os.Mkdir(dir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating temporary directory: %s", err)
-	}
+	moddir := t.TempDir()
+	dir := t.TempDir()
 	sockpath := filepath.Join(dir, "selinuxd.sock")
 	dbpath := filepath.Join(dir, "selinuxd.db")
-	defer os.RemoveAll(dir) // clean up
 	httpc := getHTTPClient(sockpath)
 
 	config := SelinuxdOptions{
@@ -261,25 +252,32 @@ func TestDaemon(t *testing.T) {
 	})
 
 	t.Run("Sending a GET to the socket's /policies/ path now not show the policy", func(t *testing.T) {
-		req, err := http.NewRequestWithContext(ctx, "GET", "http://unix/policies/", nil)
-		if err != nil {
-			t.Fatalf("failed getting request: %s", err)
-		}
+		// The datastore forgets the module right after the handler removed
+		// it, so it may still list it for a moment.
+		err := backoff.Retry(func() error {
+			req, err := http.NewRequestWithContext(ctx, "GET", "http://unix/policies/", nil)
+			if err != nil {
+				return backoff.Permanent(fmt.Errorf("failed getting request: %w", err))
+			}
 
-		response, err := httpc.Do(req)
-		if err != nil {
-			t.Fatalf("GET error on the socket: %s", err)
-		}
-		defer response.Body.Close()
+			response, err := httpc.Do(req)
+			if err != nil {
+				return backoff.Permanent(fmt.Errorf("GET error on the socket: %w", err))
+			}
+			defer response.Body.Close()
 
-		var moduleList []string
-		err = json.NewDecoder(response.Body).Decode(&moduleList)
-		if err != nil {
-			t.Fatalf("cannot decode response: %s", err)
-		}
+			var moduleList []string
+			if err := json.NewDecoder(response.Body).Decode(&moduleList); err != nil {
+				return backoff.Permanent(fmt.Errorf("cannot decode response: %w", err))
+			}
 
-		if len(moduleList) != 0 {
-			t.Fatalf("expected zero modules, got: %d", len(moduleList))
+			if len(moduleList) != 0 {
+				return fmt.Errorf("%w, got: %d", errModulesListed, len(moduleList))
+			}
+			return nil
+		}, backoff.WithMaxRetries(backoff.NewConstantBackOff(defaultPollBackOff), 5))
+		if err != nil {
+			t.Fatalf("%s", err)
 		}
 	})
 
@@ -355,21 +353,10 @@ func TestDaemonWithSubdir(t *testing.T) {
 		t.Fatalf("Couldn't initialize logger: %s", err)
 	}
 
-	moddir := filepath.Join(os.TempDir(), "semodtest")
-	err = os.Mkdir(moddir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating temporary directory: %s", err)
-	}
-	defer os.RemoveAll(moddir) // clean up
-
-	dir := filepath.Join(os.TempDir(), "selinuxd")
-	err = os.Mkdir(dir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating temporary directory: %s", err)
-	}
+	moddir := t.TempDir()
+	dir := t.TempDir()
 	sockpath := filepath.Join(dir, "selinuxd.sock")
 	dbpath := filepath.Join(dir, "selinuxd.db")
-	defer os.RemoveAll(dir) // clean up
 
 	config := SelinuxdOptions{
 		StatusServerConfig: StatusServerConfig{

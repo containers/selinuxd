@@ -49,8 +49,9 @@ func getLogger() (logr.Logger, error) {
 func getHTTPClient(sockpath string) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				conn, err := net.Dial("unix", sockpath)
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var dialer net.Dialer
+				conn, err := dialer.DialContext(ctx, "unix", sockpath)
 				if err != nil {
 					return nil, fmt.Errorf("error dialing unix socket: %w", err)
 				}

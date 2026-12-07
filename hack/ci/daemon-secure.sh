@@ -46,7 +46,7 @@ semodule -i security/selinuxd.cil
 
 SECCOMP_FLAG=""
 if [ "$OS" == "fedora" ]; then
-    SECCOMP_FLAG="--security-opt seccomp=$PWD/security/selinuxd-seccomp-fedora-35.json"
+    SECCOMP_FLAG="--security-opt seccomp=$PWD/security/selinuxd-seccomp-fedora.json"
 fi
 
 # run daemon
