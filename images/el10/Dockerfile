@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal:latest as build
+FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:d878ee3be25356c51a51cbd88de279a541de4ca75e4549d1e8cb22a63f7db23c as build
 
 WORKDIR /work
 
@@ -27,7 +27,7 @@ COPY . /work
 
 RUN SEMODULE_BACKEND=policycoreutils make
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal:latest
+FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:d878ee3be25356c51a51cbd88de279a541de4ca75e4549d1e8cb22a63f7db23c
 
 # TODO(jaosorior): See if we can run this without root
 USER root
@@ -35,9 +35,13 @@ USER root
 LABEL name="selinuxd" \
       description="selinuxd is a daemon that listens for files in /etc/selinux.d/ and installs the relevant policies."
 
-# TODO(jaosorior): Remove once we use static linking
-RUN microdnf install -y \
-    policycoreutils && microdnf clean all
+# The package updates since the base image, so that every build, like the
+# weekly one, gets the current packages, see .github/workflows/build_image.yaml,
+# also while dependabot doesn't propose a new base image digest.
+# TODO(jaosorior): Remove policycoreutils once we use static linking
+RUN microdnf update -y && \
+    microdnf install -y policycoreutils && \
+    microdnf clean all
 
 RUN mkdir -p /usr/share/selinuxd/templates
 COPY --from=build /usr/share/udica/templates/* /usr/share/selinuxd/templates/

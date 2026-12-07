@@ -44,12 +44,19 @@ dependencies:
   - name: fedora
     version: 45
     refPaths:
-      - path: images/fedora/Dockerfile
-        match: "^FROM registry.fedoraproject.org/fedora-minimal:"
       - path: hack/ci/Vagrantfile-fedora
         match: 'config.vm.box = "fedora/'
       - path: hack/ci/Vagrantfile-fedora
         match: "override.vm.box_url = "
+
+  # Must be bumped together with fedora above, the base image of the Fedora
+  # image with the @ of its digest, so that the digits of the digest can't
+  # contain the version.
+  - name: fedora-image
+    version: fedora-minimal:45@
+    refPaths:
+      - path: images/fedora/Dockerfile
+        match: "^FROM registry.fedoraproject.org/fedora-minimal:"
 
   # Must be bumped together with fedora above, the compose of the boxes and
   # the SHA256 checksums of the boxes from the signed
