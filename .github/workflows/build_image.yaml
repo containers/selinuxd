@@ -2,8 +2,9 @@ name: Build Images
 
 # Builds the images for amd64, arm64 and ppc64le on every pull request and
 # pushes them to quay.io/security-profiles-operator on every push to main,
-# tagged with the commit, and on a manual run on main, which rebuilds them with
-# the current packages of their base images. A push whose run gets superseded
+# tagged with the commit, and weekly and on a manual run on main, which
+# rebuild them with the current packages of their base images. The base
+# images are pinned by digest, dependabot bumps them. A push whose run gets superseded
 # before it starts gets none, see concurrency. The EL8 image is also the one
 # of the selinuxd repository. After the push, the images get signed and attested
 # with build provenance, and their latest tags move to them once the
@@ -15,6 +16,12 @@ on:
     branches:
       - main
   pull_request:
+  # Weekly, so that the images get the fixes of their packages also while
+  # main doesn't change. GitHub disables the schedule of a public repository
+  # after 60 days without repository activity, like the merges of the
+  # dependabot updates, it has to be enabled again in the Actions tab then.
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -80,6 +87,10 @@ jobs:
           registry: quay.io
           username: ${{ secrets.QUAY_USERNAME }}
           password: ${{ secrets.QUAY_PASSWORD }}
+      # The commit tag moves to the newest build of the commit, like a weekly
+      # rebuild. Every build keeps a tag of its own too, so that the registry
+      # doesn't delete the builds whose digests the Security Profiles Operator
+      # pins once their commit tag moved on.
       - name: Image tags
         id: tags
         run: |
@@ -87,6 +98,7 @@ jobs:
             echo 'tags<<EOF'
             for name in $IMAGE $ALIAS; do
               echo "$REGISTRY/$name:$GITHUB_SHA"
+              echo "$REGISTRY/$name:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             done
             echo EOF
           } >>"$GITHUB_OUTPUT"
