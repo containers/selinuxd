@@ -10,6 +10,10 @@ import (
 	"github.com/containers/selinuxd/pkg/utils"
 )
 
+// errFailedBefore is the error of an install action for a policy which failed
+// to install before and didn't change since.
+var errFailedBefore = errors.New("the unchanged policy failed to install before")
+
 type PolicyAction interface {
 	String() string
 	do(modulePath string, sh seiface.Handler, ds datastore.DataStore) (string, error)
@@ -41,10 +45,13 @@ func (pi *policyInstall) do(modulePath string, sh seiface.Handler, ds datastore.
 	}
 
 	p, getErr := ds.Get(policyName)
-	// If the checksums are equal, the policy is already installed
-	// and in an appropriate state
+	// If the checksums are equal, the policy didn't change since the last
+	// install, which either succeeded or failed, so it keeps its status.
 	if getErr == nil && bytes.Equal(p.Checksum, cs) {
-		return "", nil
+		if p.Status == datastore.FailedStatus {
+			return "", fmt.Errorf("installing policy: %w: %s", errFailedBefore, p.Message)
+		}
+		return "The policy is installed already", nil
 	} else if getErr != nil && !errors.Is(getErr, datastore.ErrPolicyNotFound) {
 		return "", fmt.Errorf("installing policy: couldn't access datastore: %w", getErr)
 	}
