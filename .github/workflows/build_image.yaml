@@ -1,59 +1,83 @@
 name: Build Images
 
+# Builds the images for amd64 and arm64 on every pull request and pushes them
+# to quay.io/security-profiles-operator on every push to main, tagged latest
+# and with the commit, and on a manual run on main, tagged latest only, which
+# rebuilds them with the current packages of the base images. The Security
+# Profiles Operator pins them by digest and scans the pinned images weekly, a
+# fixable vulnerability there asks for a manual run here. Pushing needs a Quay
+# robot account with write access to the selinuxd repositories there, stored
+# as the QUAY_USERNAME and QUAY_PASSWORD secrets of this repository.
 on:
   push:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pushes to main queue up, so that latest ends up at the last one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-fedora:
-    name: Build Fedora image
-    runs-on: ubuntu-latest
-
+  build:
+    name: Build ${{ matrix.image }} image
+    # qemu-user-static has no installation candidate on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: selinuxd-el8
+            containerfile: images/el8/Dockerfile
+            # The image without suffix is the EL8 one, see default-image in
+            # the Makefile.
+            aliases: selinuxd
+          - image: selinuxd-el9
+            containerfile: images/el9/Dockerfile
+          - image: selinuxd-fedora
+            containerfile: images/fedora/Dockerfile
     steps:
-    - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-fedora
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/fedora/Dockerfile
+      - name: Install qemu for the arm64 build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static
 
-  build-el8:
-    name: Build EL8 image
-    runs-on: ubuntu-latest
+      - name: Build the image
+        id: build
+        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
+        with:
+          image: ${{ matrix.image }}
+          tags: latest
+          platforms: linux/amd64,linux/arm64
+          containerfiles: ${{ matrix.containerfile }}
 
-    steps:
-    - uses: actions/checkout@v3
-
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-el8
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/el8/Dockerfile
-
-  build-el9:
-    name: Build EL9 image
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v3
-
-    - name: Buildah Action
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: selinuxd-el9
-        tags: latest ${{ github.sha }}
-        platforms: |
-          linux/amd64,linux/arm64
-        dockerfiles: |
-          ./images/el9/Dockerfile
+      - name: Push the image
+        if: >-
+          github.repository == 'containers/selinuxd' &&
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main'
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+          MANIFEST: ${{ steps.build.outputs.image }}:latest
+          NAMES: ${{ matrix.image }} ${{ matrix.aliases }}
+          # A manual run rebuilds an already pushed commit.
+          TAGS: latest ${{ github.event_name == 'push' && github.sha || '' }}
+        run: |
+          echo "$QUAY_PASSWORD" | buildah login -u "$QUAY_USERNAME" --password-stdin quay.io
+          for name in $NAMES; do
+            for tag in $TAGS; do
+              buildah manifest push --all "$MANIFEST" \
+                "docker://quay.io/security-profiles-operator/$name:$tag"
+            done
+          done
+          buildah logout quay.io
