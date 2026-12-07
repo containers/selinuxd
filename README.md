@@ -25,11 +25,12 @@ Container images
 ================
 
 The images for EL8, EL9, EL10 and Fedora nodes get published for `amd64`,
-`arm64` and `ppc64le` with every change of `main`, as
+`arm64` and `ppc64le` with the changes of `main`, as
 `quay.io/security-profiles-operator/selinuxd-{el8,el9,el10,fedora}`, the EL8
 image as `quay.io/security-profiles-operator/selinuxd` too. Their `latest` tag
-points to the newest build, the commit tags to the build of a commit. The
-images are signed by the
+points to the newest build and a commit tag to the build of that commit. A
+commit whose run got superseded by a newer one before it started has no commit
+tag. The images are signed by the
 [`build_image.yaml`](.github/workflows/build_image.yaml) workflow on `main` and
 have its build provenance, which cosign v3 and gh verify:
 
