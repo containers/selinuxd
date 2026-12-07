@@ -106,13 +106,9 @@ jobs:
       # attestation manifests to the manifest list, the provenance comes from
       # sign. The manifest list annotations need OCI media types. Pull
       # requests export the images without pushing, so that the exporter runs
-      # there too. Every published image gets the current packages of its
-      # base image: a push to main only builds the final image stage without
-      # cache and reuses the build stage, with its toolchain and the compiled
-      # binary, from the cache. The weekly and the manual runs build all
-      # stages without cache, so that the build stage gets the fixes of the
-      # toolchain at least weekly, and write the cache which the later runs
-      # use. The cache of main is the only one runs on main can read.
+      # there too. The pushed images get built without cache, so that they
+      # get the current packages of their base images, and write the layer
+      # cache which pull requests use.
       - name: Build (and push if needed)
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -130,8 +126,7 @@ jobs:
           outputs: type=image,oci-mediatypes=true,push=${{ env.PUSH == 'true' }}
           provenance: false
           sbom: false
-          no-cache: ${{ env.PUSH == 'true' && github.event_name != 'push' }}
-          no-cache-filters: ${{ env.PUSH == 'true' && 'image' || '' }}
+          no-cache: ${{ env.PUSH == 'true' }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
       # Right after the push, so that the later jobs sign and attest whatever
