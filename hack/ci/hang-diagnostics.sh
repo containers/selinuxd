@@ -20,8 +20,12 @@ set -uo pipefail
 
 source /etc/profile.d/selinuxd-env.sh
 
-echo "The processes of selinuxd, with their state, wait channel and label:"
-ps -eo pid,ppid,stat,wchan:32,label,args | grep -E 'selinuxd|semodule' | grep -v grep
+# The vDSO answers clock_gettime without a syscall only with a clocksource
+# like tsc, other ones make it a syscall which seccomp filters.
+echo "The clocksource: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource)"
+dmesg | grep -i clocksource
+echo "The threads of selinuxd, with their state, wait channel and label:"
+ps -eLo pid,lwp,ppid,stat,wchan:32,label,args | grep -E 'selinuxd|semodule' | grep -v grep
 echo "selinuxdctl is-ready, stopped with SIGQUIT after 20 seconds:"
 podman exec "$CONTAINER_NAME" timeout -s QUIT 20 selinuxdctl is-ready 2>&1 | head -150
 echo "The daemon, stopped with SIGQUIT:"
