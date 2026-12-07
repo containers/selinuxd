@@ -1,0 +1,104 @@
+# The pinned versions which dependabot doesn't track, see .github/dependabot.yml
+# for the Go modules, the actions and the base images. `make
+# verify-dependencies` checks that every file refers to the version here, `make
+# verify-dependencies-upstream` checks the upstreams of those which have one.
+dependencies:
+  - name: zeitgeist
+    version: 0.11.0
+    upstream:
+      flavour: github
+      url: kubernetes-sigs/zeitgeist
+    refPaths:
+      - path: Makefile
+        match: "^ZEITGEIST_VERSION="
+
+  # The lowest Go release which builds selinuxd, the one of the go-toolset of
+  # UBI 8, which the EL8 image builds with.
+  - name: golang-minimum
+    version: 1.26
+    refPaths:
+      - path: go.mod
+        match: "^go "
+      - path: README.md
+        match: "or newer and GNU make are required"
+
+  - name: golangci-lint
+    version: 2.15.0
+    upstream:
+      flavour: github
+      url: golangci/golangci-lint
+    refPaths:
+      - path: Makefile
+        match: "^GOLANGCI_LINT_VERSION="
+
+  # The Go release of the Fedora image, which downloads it, the EL images use
+  # the go-toolset of their UBI release.
+  - name: golang
+    version: 1.27.4
+    refPaths:
+      - path: images/fedora/Dockerfile
+        match: "^ARG GO_VERSION=go"
+
+  # The Fedora release of the Fedora image and the e2e VM. Its highest
+  # fedora-minimal tag is rawhide, so it has no upstream here.
+  - name: fedora
+    version: 45
+    refPaths:
+      - path: images/fedora/Dockerfile
+        match: "^FROM registry.fedoraproject.org/fedora-minimal:"
+      - path: hack/ci/Vagrantfile-fedora
+        match: 'config.vm.box = "fedora/'
+      - path: hack/ci/Vagrantfile-fedora
+        match: "override.vm.box_url = "
+
+  # Must be bumped together with fedora above, the compose of the boxes and
+  # the SHA256 checksums of the boxes from the signed
+  # Fedora-Cloud-<compose>-x86_64-CHECKSUM next to them.
+  - name: fedora-box-compose
+    version: 45-1.4
+    refPaths:
+      - path: hack/ci/Vagrantfile-fedora
+        match: "override.vm.box_url = "
+      - path: hack/ci/Vagrantfile-fedora
+        match: "Fedora-Cloud-.*-x86_64-CHECKSUM"
+
+  - name: fedora-box-virtualbox-sha256
+    version: 19635c83a2b4f78b9cc04ac57aee9677f96ea5cb4f88938b9374b82d92c0bfa8
+    refPaths:
+      - path: hack/ci/Vagrantfile-fedora
+        match: "^ *virtualbox_box_sha256 = "
+
+  - name: fedora-box-libvirt-sha256
+    version: 9eb98dd1f3459a76415893a710168ad71eb03cbd08fbc3482f24fefa8f97be31
+    refPaths:
+      - path: hack/ci/Vagrantfile-fedora
+        match: "^ *libvirt_box_sha256 = "
+
+  - name: virtualbox
+    version: 7.2
+    refPaths:
+      - path: hack/ci/install-vagrant.sh
+        match: "vagrant virtualbox-"
+
+  # The fingerprints of the signing keys of the Vagrant and VirtualBox
+  # repositories, see hack/ci/install-vagrant.sh.
+  - name: hashicorp-key-fingerprint
+    version: D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+    refPaths:
+      - path: hack/ci/install-vagrant.sh
+        match: "^HASHICORP_FINGERPRINT="
+
+  - name: oracle-virtualbox-key-fingerprint
+    version: B9F8D658297AF3EFC18D5CDFA2F683C52980AECF
+    refPaths:
+      - path: hack/ci/install-vagrant.sh
+        match: "^ORACLE_VBOX_FINGERPRINT="
+
+  # The qemu emulators of the multi-arch image builds, the tag with the digest
+  # of its image index, so that a bump of only the tag fails. Its
+  # qemu-v<version> tags are no semantic versions, so it has no upstream here.
+  - name: binfmt
+    version: qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+    refPaths:
+      - path: .github/workflows/build_image.yaml
+        match: "image: docker.io/tonistiigi/binfmt:"
