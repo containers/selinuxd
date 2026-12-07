@@ -21,6 +21,28 @@ $ sudo dnf install golang make libsemanage-devel policycoreutils
 With this, you can build the daemon's binary with `make build`, or simply
 `make`. the binary will be persisted to the `bin/` directory.
 
+Container images
+================
+
+The images for EL8, EL9, EL10 and Fedora nodes get published for `amd64`,
+`arm64` and `ppc64le` with every change of `main`, as
+`quay.io/security-profiles-operator/selinuxd-{el8,el9,el10,fedora}`, the EL8
+image as `quay.io/security-profiles-operator/selinuxd` too. Their `latest` tag
+points to the newest build, the commit tags to the build of a commit. The
+images are signed by the
+[`build_image.yaml`](.github/workflows/build_image.yaml) workflow on `main` and
+have its build provenance, which cosign v3 and gh verify:
+
+```
+$ IMAGE=quay.io/security-profiles-operator/selinuxd-el9
+$ DIGEST=$(crane digest $IMAGE:latest)
+$ cosign verify \
+    --certificate-identity https://github.com/containers/selinuxd/.github/workflows/build_image.yaml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    $IMAGE@$DIGEST
+$ gh attestation verify oci://$IMAGE@$DIGEST --repo containers/selinuxd
+```
+
 Running
 =======
 

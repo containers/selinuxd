@@ -1,17 +1,42 @@
 name: Build Images
 
+# Builds the images for amd64, arm64 and ppc64le on every pull request and
+# pushes them to quay.io/security-profiles-operator on every push to main,
+# tagged with the commit, and on a manual run on main, which rebuilds them with
+# the current packages of their base images. The EL8 image is also the one of
+# the selinuxd repository. After the push, the images get signed and attested
+# with build provenance, and their latest tags move to them once the
+# signatures verify. The Security Profiles Operator pins the latest digests.
+# Pushing needs a Quay robot account with write access to the repositories,
+# stored as the QUAY_USERNAME and QUAY_PASSWORD secrets.
 on:
   push:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# The runs of main run one after the other, so that the last one to move the
+# latest tags is the one of the latest commit. GitHub cancels the pending run
+# when a newer one of main queues, whose images supersede it. Runs of other
+# refs have groups of their own, pull request runs get cancelled by newer
+# pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: quay.io/security-profiles-operator
+
 jobs:
+  # Pushes but holds no OIDC token, the signatures and the provenance come
+  # from sign, and tags moves the latest tags.
   build:
     name: Build ${{ matrix.image }} image
+    # qemu-user-static has no installation candidate on Ubuntu 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
@@ -20,12 +45,21 @@ jobs:
         include:
           - image: selinuxd-el8
             containerfile: images/el8/Dockerfile
+            # The image without suffix is the EL8 one, see default-image in
+            # the Makefile.
+            alias: selinuxd
           - image: selinuxd-el9
             containerfile: images/el9/Dockerfile
           - image: selinuxd-el10
             containerfile: images/el10/Dockerfile
           - image: selinuxd-fedora
             containerfile: images/fedora/Dockerfile
+    env:
+      PUSH: >-
+        ${{ github.repository == 'containers/selinuxd' && github.event_name != 'pull_request' &&
+        github.ref == 'refs/heads/main' }}
+      IMAGE: ${{ matrix.image }}
+      ALIAS: ${{ matrix.alias }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,18 +71,249 @@ jobs:
           platforms: arm64,ppc64le
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Exports the images without pushing them, so that the exporter runs as
-      # well. The layers get cached per image, the package installation of the
-      # emulated architectures takes the longest.
-      - name: Build
+      - name: Login to Quay
+        if: env.PUSH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - name: Image tags
+        id: tags
+        run: |
+          {
+            echo 'tags<<EOF'
+            for name in $IMAGE $ALIAS; do
+              echo "$REGISTRY/$name:$GITHUB_SHA"
+            done
+            echo EOF
+          } >>"$GITHUB_OUTPUT"
+      # No provenance or SBOM attestations of BuildKit, which would add
+      # attestation manifests to the manifest list, the provenance comes from
+      # sign. The manifest list annotations need OCI media types. Pull
+      # requests export the images without pushing, so that the exporter runs
+      # there too. The pushed images get built without cache, so that they
+      # get the current packages of their base images, and write the layer
+      # cache which pull requests use.
+      - name: Build (and push if needed)
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.containerfile }}
           platforms: linux/amd64,linux/arm64,linux/ppc64le
-          tags: quay.io/security-profiles-operator/${{ matrix.image }}:${{ github.sha }}
-          outputs: type=image,oci-mediatypes=true,push=false
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,oci-mediatypes=true,push=${{ env.PUSH == 'true' }}
           provenance: false
           sbom: false
+          no-cache: ${{ env.PUSH == 'true' }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      # Right after the push, so that the later jobs sign and attest whatever
+      # got pushed. The file names differ, a single artifact gets downloaded
+      # without its directory.
+      - name: Record the digest
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$DIGEST" >"$IMAGE.digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUSH == 'true'
+        with:
+          name: digest-${{ matrix.image }}
+          path: ${{ matrix.image }}.digest
+          if-no-files-found: error
+
+  # The images run privileged on every node with SELinux of the Security
+  # Profiles Operator, so their manifest lists and platform manifests get
+  # signed by this workflow on main, and attested with build provenance. The
+  # job runs no repository code. A failed build of another image doesn't keep
+  # this one from being signed.
+  sign:
+    name: Sign ${{ matrix.image }} image
+    needs: build
+    if: >-
+      !cancelled() && needs.build.result != 'skipped' &&
+      github.repository == 'containers/selinuxd' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: selinuxd-el8
+            alias: selinuxd
+          - image: selinuxd-el9
+          - image: selinuxd-el10
+          - image: selinuxd-fedora
+    permissions:
+      artifact-metadata: write  # required for the storage records of the provenance
+      attestations: write  # required for the build provenance
+      id-token: write  # required for sigstore signing
+    env:
+      IMAGE: ${{ matrix.image }}
+      ALIAS: ${{ matrix.alias }}
+    steps:
+      # Missing when the build of this image failed, which fails this job too.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.image }}
+      - name: Read the digest
+        id: digest
+        run: |
+          digest=$(cat "$IMAGE.digest")
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Invalid digest $digest" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Login to Quay
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign the images
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          for name in $IMAGE $ALIAS; do
+            cosign sign --yes --recursive "$REGISTRY/$name@$DIGEST"
+          done
+      - name: Attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.image }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+      - name: Attest the image without suffix
+        if: matrix.alias != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.alias }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+      # Only an image which got signed and attested gets the latest tag, see
+      # tags.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ matrix.image }}
+          path: ${{ matrix.image }}.digest
+          if-no-files-found: error
+
+  # Moves the latest tags to the digests that build pushed, once sign signed
+  # and attested them. It verifies the signatures first, so that latest never
+  # points to an unsigned image, and only moves a tag while it points to
+  # images of this commit or an earlier one, as their
+  # org.opencontainers.image.revision annotation tells, and while the commit
+  # tag still points to the digest, so that a rerun of an earlier run, also
+  # of the same commit, doesn't move it back.
+  tags:
+    name: Tag ${{ matrix.image }} image
+    needs: sign
+    if: >-
+      !cancelled() && needs.sign.result != 'skipped' &&
+      github.repository == 'containers/selinuxd' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: selinuxd-el8
+            alias: selinuxd
+          - image: selinuxd-el9
+          - image: selinuxd-el10
+          - image: selinuxd-fedora
+    env:
+      IMAGE: ${{ matrix.image }}
+      ALIAS: ${{ matrix.alias }}
+    steps:
+      # The history of main, without the file contents, for the ancestry
+      # check of the revisions.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      # Missing when the image didn't get signed and attested, which fails
+      # this job too.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-${{ matrix.image }}
+          path: ${{ runner.temp }}
+      - name: Read the digest
+        id: digest
+        run: |
+          digest=$(cat "$RUNNER_TEMP/$IMAGE.digest")
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Invalid digest $digest" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Login to Quay
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Verify the signatures
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/build_image.yaml@refs/heads/main
+        run: |
+          for name in $IMAGE $ALIAS; do
+            cosign verify \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$REGISTRY/$name@$DIGEST" >/dev/null
+          done
+      - name: Move the latest tags
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          for name in $IMAGE $ALIAS; do
+            repo="$REGISTRY/$name"
+            if ! raw=$(docker buildx imagetools inspect --raw "$repo:latest" 2>&1); then
+              if [[ "$raw" != *"not found"* ]]; then
+                echo "Unable to inspect $repo:latest: $raw" >&2
+                exit 1
+              fi
+            else
+              revision=$(jq -r '.annotations["org.opencontainers.image.revision"] // empty' <<<"$raw")
+              if [[ -n "$revision" && "$revision" != "$GITHUB_SHA" ]] &&
+                ! git merge-base --is-ancestor "$revision" "$GITHUB_SHA" 2>/dev/null; then
+                echo "::warning::Not moving $repo:latest, it points to images of $revision, which is no earlier commit"
+                continue
+              fi
+            fi
+            # A later build of this commit, like a manual rebuild, moved the
+            # commit tag, so a rerun of this one mustn't move latest back.
+            committed=$(docker buildx imagetools inspect "$repo:$GITHUB_SHA" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [[ "$committed" != "$DIGEST" ]]; then
+              echo "::warning::Not moving $repo:latest, a later build of this commit got pushed as $committed"
+              continue
+            fi
+            # The manifest list of the digest gets copied as is.
+            docker buildx imagetools create --tag "$repo:latest" "$repo@$DIGEST"
+            digest=$(docker buildx imagetools inspect "$repo:latest" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [[ "$digest" != "$DIGEST" ]]; then
+              echo "$repo:latest points to $digest instead of $DIGEST" >&2
+              exit 1
+            fi
+            echo "Moved $repo:latest to $DIGEST"
+          done
