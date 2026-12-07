@@ -7,7 +7,8 @@ on:
   pull_request:
 
 jobs:
-  build-selinuxd:
+  verify:
+    name: verify (ubi${{ matrix.ubi }})
     runs-on: ubuntu-latest
     strategy:
       matrix:

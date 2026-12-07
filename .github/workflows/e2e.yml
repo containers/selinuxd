@@ -129,10 +129,6 @@ jobs:
         run: $RUN getenforce
       - name: Check if SELInux is enabled in podman
         run: $RUN podman info --debug -f "{{.Host.Security.SELinuxEnabled}}"
-      # Logs also the denials which the policy doesn't audit otherwise, see
-      # the SELinux denials step.
-      - name: Disable dontaudit rules
-        run: $RUN semodule -DB
       - name: Run selinuxd
         run: $RUN hack/ci/daemon-secure.sh
       - name: Run E2E tests
