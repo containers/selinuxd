@@ -6,6 +6,10 @@ POLICYDIR=/etc/selinux.d
 SRC=$(shell find . -name "*.go")
 
 GO?=go
+# Expanded once, and only if unset, so that targets without Go don't run it.
+ifeq ($(origin GOPATH),undefined)
+GOPATH := $(shell $(GO) env GOPATH)
+endif
 
 GO_PROJECT := github.com/containers/$(PROJECT)
 
@@ -17,6 +21,9 @@ ifeq ($(OS_NAME), Darwin)
     GOLANGCI_LINT_OS=darwin
 endif
 GOLANGCI_LINT=$(GOPATH)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
+ZEITGEIST_VERSION=0.11.0
+ZEITGEIST=$(GOPATH)/bin/zeitgeist-$(ZEITGEIST_VERSION)
+ZEITGEIST_REMOTE=$(GOPATH)/bin/zeitgeist-remote-$(ZEITGEIST_VERSION)
 GOLANGCI_LINT_URL=https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_LINT_VERSION)/golangci-lint-$(GOLANGCI_LINT_VERSION)-$(GOLANGCI_LINT_OS)-amd64.tar.gz
 
 CONTAINER_RUNTIME?=podman
@@ -101,6 +108,27 @@ verify: mod-verify verify-go-lint ## Run code lint checks
 .PHONY: mod-verify
 mod-verify:
 	@$(GO) mod verify
+
+# The binaries name the version, so that a bump doesn't keep an older one.
+# zeitgeist validates dependencies.yaml, the remote build of it also checks
+# the upstreams.
+$(ZEITGEIST):
+	GOBIN=$(dir $@).zeitgeist-$(ZEITGEIST_VERSION) GOFLAGS= $(GO) install sigs.k8s.io/zeitgeist@v$(ZEITGEIST_VERSION)
+	mv $(dir $@).zeitgeist-$(ZEITGEIST_VERSION)/zeitgeist $@
+	rmdir $(dir $@).zeitgeist-$(ZEITGEIST_VERSION)
+
+$(ZEITGEIST_REMOTE):
+	GOBIN=$(dir $@).zeitgeist-remote-$(ZEITGEIST_VERSION) GOFLAGS= $(GO) install sigs.k8s.io/zeitgeist/remote/zeitgeist@v$(ZEITGEIST_VERSION)
+	mv $(dir $@).zeitgeist-remote-$(ZEITGEIST_VERSION)/zeitgeist $@
+	rmdir $(dir $@).zeitgeist-remote-$(ZEITGEIST_VERSION)
+
+.PHONY: verify-dependencies
+verify-dependencies: $(ZEITGEIST) ## Verify that the files refer to the versions of dependencies.yaml
+	$(ZEITGEIST) validate --local-only --base-path . --config dependencies.yaml
+
+.PHONY: verify-dependencies-upstream
+verify-dependencies-upstream: $(ZEITGEIST_REMOTE) ## Check the upstreams of dependencies.yaml for updates, set GITHUB_TOKEN
+	$(ZEITGEIST_REMOTE) validate --base-path . --config dependencies.yaml
 
 .PHONY: verify-go-lint
 verify-go-lint: golangci-lint ## Verify the golang code by linting
