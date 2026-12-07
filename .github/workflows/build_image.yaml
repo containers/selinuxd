@@ -3,8 +3,9 @@ name: Build Images
 # Builds the images for amd64, arm64 and ppc64le on every pull request and
 # pushes them to quay.io/security-profiles-operator on every push to main,
 # tagged with the commit, and on a manual run on main, which rebuilds them with
-# the current packages of their base images. The EL8 image is also the one of
-# the selinuxd repository. After the push, the images get signed and attested
+# the current packages of their base images. A push whose run gets superseded
+# before it starts gets none, see concurrency. The EL8 image is also the one
+# of the selinuxd repository. After the push, the images get signed and attested
 # with build provenance, and their latest tags move to them once the
 # signatures verify. The Security Profiles Operator pins the latest digests.
 # Pushing needs a Quay robot account with write access to the repositories,
@@ -21,9 +22,10 @@ permissions:
 
 # The runs of main run one after the other, so that the last one to move the
 # latest tags is the one of the latest commit. GitHub cancels the pending run
-# when a newer one of main queues, whose images supersede it. Runs of other
-# refs have groups of their own, pull request runs get cancelled by newer
-# pushes.
+# when another one of main queues, usually a newer one whose images supersede
+# it. A rerun of an earlier run replaces a pending one as well, its commit then
+# gets no images until a manual run on main. Runs of other refs have groups of
+# their own, pull request runs get cancelled by newer pushes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -282,7 +284,10 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "$REGISTRY/$name@$DIGEST" >/dev/null
           done
+      # With pipefail, so that a failed lookup fails the job instead of
+      # skipping the tag.
       - name: Move the latest tags
+        shell: bash
         env:
           DIGEST: ${{ steps.digest.outputs.digest }}
         run: |
