@@ -96,15 +96,20 @@ func statusCmdFunc(rootCmd *cobra.Command, args []string) {
 
 	// multiple status
 	if len(args) == 0 {
-		handleList(table, response)
+		err = handleList(table, response)
 	} else {
-		handleSinglePolicy(table, response)
+		err = handleSinglePolicy(table, response)
 	}
-
-	table.Render()
+	if err == nil {
+		err = table.Render()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Rendering policy status: %s", err)
+		syscall.Exit(1)
+	}
 }
 
-func handleList(table *tablewriter.Table, response *http.Response) {
+func handleList(table *tablewriter.Table, response *http.Response) error {
 	table.Header([]string{"Name"})
 	var moduleList []string
 	err := json.NewDecoder(response.Body).Decode(&moduleList)
@@ -114,11 +119,14 @@ func handleList(table *tablewriter.Table, response *http.Response) {
 	}
 
 	for _, mod := range moduleList {
-		table.Append([]string{mod})
+		if err := table.Append([]string{mod}); err != nil {
+			return fmt.Errorf("appending module: %w", err)
+		}
 	}
+	return nil
 }
 
-func handleSinglePolicy(table *tablewriter.Table, response *http.Response) {
+func handleSinglePolicy(table *tablewriter.Table, response *http.Response) error {
 	table.Header([]string{"Key", "Value"})
 	if response.StatusCode == http.StatusOK {
 		var moduleStatus map[string]string
@@ -129,9 +137,11 @@ func handleSinglePolicy(table *tablewriter.Table, response *http.Response) {
 		}
 
 		for key, value := range moduleStatus {
-			table.Append([]string{key, value})
+			if err := table.Append([]string{key, value}); err != nil {
+				return fmt.Errorf("appending status: %w", err)
+			}
 		}
-		return
+		return nil
 	}
 
 	buf := new(strings.Builder)
@@ -140,5 +150,8 @@ func handleSinglePolicy(table *tablewriter.Table, response *http.Response) {
 		fmt.Fprintf(os.Stderr, "Decoding policy status error response: %s", err)
 		syscall.Exit(1)
 	}
-	table.Append([]string{"error", strings.Trim(buf.String(), "\n")})
+	if err := table.Append([]string{"error", strings.Trim(buf.String(), "\n")}); err != nil {
+		return fmt.Errorf("appending error: %w", err)
+	}
+	return nil
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,7 +155,8 @@ func createSocket(path string, uid, gid int) (net.Listener, error) {
 		return nil, fmt.Errorf("cannot remove old socket: %w", err)
 	}
 
-	listener, err := net.Listen("unix", path)
+	var lc net.ListenConfig
+	listener, err := lc.Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("listen error: %w", err)
 	}

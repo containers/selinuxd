@@ -11,13 +11,23 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-       ubi: ["8", "9"]
+       ubi: ["8", "9", "10"]
     container:
       image: registry.access.redhat.com/ubi${{ matrix.ubi }}/ubi:latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: install packages
         run: dnf -y install container-selinux go-toolset make findutils git-core diffutils tar
+      # The Go build cache, golangci-lint and its cache, see verify-go-lint in
+      # the Makefile.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/bin/golangci-lint-*
+            /tmp/golangci-cache
+          key: verify-ubi${{ matrix.ubi }}-${{ hashFiles('go.sum', 'Makefile', '.golangci.yml') }}
+          restore-keys: verify-ubi${{ matrix.ubi }}-
       - name: run verify
         run: |
           make verify

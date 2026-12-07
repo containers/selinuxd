@@ -10,6 +10,8 @@ Vagrant.configure("2") do |config|
   config.vm.provider :virtualbox do |v|
     v.memory = memory
     v.cpus = cpus
+    # VirtualBox needs the I/O APIC for more than one CPU.
+    v.customize ["modifyvm", :id, "--ioapic", "on"]
   end
 
   config.vm.provider :libvirt do |v|
@@ -31,11 +33,8 @@ Vagrant.configure("2") do |config|
     whoami
       set -euxo pipefail
       dnf install -y \
-        make \
-        golang \
         podman \
         container-selinux \
-        oci-seccomp-bpf-hook \
         udica
     SHELL
   end

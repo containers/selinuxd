@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+const (
+	testPolicy  = "my-policy"
+	testMessage = "all is good"
+)
+
 func getNewStorePath(t *testing.T) (dspath string, cleanup func()) {
 	d := filepath.Join(os.TempDir(), "store")
 	err := os.Mkdir(d, 0o755)
@@ -69,8 +74,8 @@ func TestDataStore(t *testing.T) {
 func TestStatusProbe(t *testing.T) {
 	status := PolicyStatus{
 		Status:   InstalledStatus,
-		Policy:   "my-policy",
-		Message:  "all is good",
+		Policy:   testPolicy,
+		Message:  testMessage,
 		Checksum: []byte("123"),
 	}
 
@@ -100,8 +105,8 @@ func TestStatusProbe(t *testing.T) {
 func TestStatusProbeReadOnly(t *testing.T) {
 	status := PolicyStatus{
 		Status:   InstalledStatus,
-		Policy:   "my-policy",
-		Message:  "all is good",
+		Policy:   testPolicy,
+		Message:  testMessage,
 		Checksum: []byte("123"),
 	}
 
@@ -131,9 +136,9 @@ func TestStatusProbeReadOnly(t *testing.T) {
 
 func TestListPolicies(t *testing.T) {
 	policyList := []PolicyStatus{
-		{Policy: "my-policy-1", Status: InstalledStatus, Message: "all is good"},
-		{Policy: "my-policy-2", Status: InstalledStatus, Message: "all is good"},
-		{Policy: "my-policy-3", Status: InstalledStatus, Message: "all is good"},
+		{Policy: "my-policy-1", Status: InstalledStatus, Message: testMessage},
+		{Policy: "my-policy-2", Status: InstalledStatus, Message: testMessage},
+		{Policy: "my-policy-3", Status: InstalledStatus, Message: testMessage},
 	}
 
 	path, filecleanup := getNewStorePath(t)
@@ -161,8 +166,8 @@ func TestListPolicies(t *testing.T) {
 func TestRemovePolicy(t *testing.T) {
 	status := PolicyStatus{
 		Status:  InstalledStatus,
-		Policy:  "my-policy",
-		Message: "all is good",
+		Policy:  testPolicy,
+		Message: testMessage,
 	}
 
 	path, filecleanup := getNewStorePath(t)

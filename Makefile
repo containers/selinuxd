@@ -11,11 +11,12 @@ GO_PROJECT := github.com/containers/$(PROJECT)
 
 # External Helper variables
 
-GOLANGCI_LINT_VERSION=2.1.2
+GOLANGCI_LINT_VERSION=2.15.0
 GOLANGCI_LINT_OS=linux
 ifeq ($(OS_NAME), Darwin)
     GOLANGCI_LINT_OS=darwin
 endif
+GOLANGCI_LINT=$(GOPATH)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GOLANGCI_LINT_URL=https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_LINT_VERSION)/golangci-lint-$(GOLANGCI_LINT_VERSION)-$(GOLANGCI_LINT_OS)-amd64.tar.gz
 
 CONTAINER_RUNTIME?=podman
@@ -28,8 +29,7 @@ IMAGE_REF=$(IMAGE_NAME):$(IMAGE_TAG)
 IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_REF)
 EL8_IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_NAME)-el8:$(IMAGE_TAG)
 EL9_IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_NAME)-el9:$(IMAGE_TAG)
-# Tag centos the same as EL8 for now, remove after some SPO releases pass
-CENTOS_IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_NAME)-centos:$(IMAGE_TAG)
+EL10_IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_NAME)-el10:$(IMAGE_TAG)
 FEDORA_IMAGE_REPO?=quay.io/security-profiles-operator/$(IMAGE_NAME)-fedora:$(IMAGE_TAG)
 
 TEST_OS?=fedora
@@ -104,31 +104,27 @@ mod-verify:
 
 .PHONY: verify-go-lint
 verify-go-lint: golangci-lint ## Verify the golang code by linting
-	GOLANGCI_LINT_CACHE=/tmp/golangci-cache $(GOPATH)/bin/golangci-lint run
+	GOLANGCI_LINT_CACHE=/tmp/golangci-cache $(GOLANGCI_LINT) run
 
-# Install external dependencies
 .PHONY: golangci-lint
-golangci-lint: $(GOPATH)/bin/golangci-lint
+golangci-lint: $(GOLANGCI_LINT)
 
-$(GOPATH)/bin/golangci-lint:
+# The binary names the version, so that a bump doesn't keep an older one.
+$(GOLANGCI_LINT):
+	mkdir -p $(dir $@)
 	curl -L --output - $(GOLANGCI_LINT_URL) | \
-		tar xz --strip-components 1 -C $(GOPATH)/bin/ golangci-lint-$(GOLANGCI_LINT_VERSION)-$(GOLANGCI_LINT_OS)-amd64/golangci-lint || \
-		(echo "curl returned $$? trying to fetch golangci-lint. please install golangci-lint and try again"; exit 1); \
-	GOLANGCI_LINT_CACHE=/tmp/golangci-cache $(GOPATH)/bin/golangci-lint version
-	GOLANGCI_LINT_CACHE=/tmp/golangci-cache $(GOPATH)/bin/golangci-lint linters
+		tar xzO golangci-lint-$(GOLANGCI_LINT_VERSION)-$(GOLANGCI_LINT_OS)-amd64/golangci-lint > $@.tmp || \
+		(echo "curl returned $$? trying to fetch golangci-lint. please install golangci-lint and try again"; rm -f $@.tmp; exit 1)
+	chmod +x $@.tmp
+	mv $@.tmp $@
+	GOLANGCI_LINT_CACHE=/tmp/golangci-cache $@ version
 
 .PHONY: image
-image: default-image centos-image fedora-image
+image: default-image el9-image el10-image fedora-image
 
 .PHONY: default-image
 default-image:
 	$(MAKE) el8-image
-
-# backwards compatibility
-.PHONY: centos-image
-centos-image:
-	$(MAKE) el8-image
-	$(CONTAINER_RUNTIME) tag $(EL8_IMAGE_REPO) $(CENTOS_IMAGE_REPO)
 
 .PHONY: el8-image
 el8-image:
@@ -137,6 +133,10 @@ el8-image:
 .PHONY: el9-image
 el9-image:
 	$(CONTAINER_RUNTIME) build -f images/el9/Dockerfile -t $(EL9_IMAGE_REPO) .
+
+.PHONY: el10-image
+el10-image:
+	$(CONTAINER_RUNTIME) build -f images/el10/Dockerfile -t $(EL10_IMAGE_REPO) .
 
 .PHONY: fedora-image
 fedora-image:
@@ -150,8 +150,13 @@ image.tar:
 	$(MAKE) $(TEST_OS)-image && \
 	$(CONTAINER_RUNTIME) save -o image.tar quay.io/security-profiles-operator/$(IMAGE_NAME)-$(TEST_OS):$(IMAGE_TAG); \
 
+# The e2e tests, compiled outside of the VM, which therefore needs no Go.
+# Static, so that it runs on every distribution of the VMs.
+e2e.test: go.mod $(shell find cmd pkg tests -name '*.go')
+	CGO_ENABLED=0 $(GO) test -c -tags '$(BUILDTAGS)' -o $@ ./tests/e2e
+
 .PHONY: vagrant-up
-vagrant-up: image.tar ## Boot the vagrant based test VM
+vagrant-up: image.tar e2e.test ## Boot the vagrant based test VM
 	ln -sf hack/ci/Vagrantfile-$(TEST_OS) ./Vagrantfile
 	# Retry in case provisioning failed because of some temporarily unavailable
 	# remote resource (like the VM image)
