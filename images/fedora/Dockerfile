@@ -13,7 +13,7 @@
 # limitations under the License.
 
 FROM registry.fedoraproject.org/fedora-minimal:45@sha256:a78b8b843762b9810b396c8790a4acf6d850b862b54ce8b788b9d5b99a2048f5 AS build
-ARG GO_VERSION=go1.27.4
+ARG GO_VERSION=go1.27.5
 ENV GOPATH="/go"
 ENV PATH="$GOPATH/bin:$PATH"
 USER root

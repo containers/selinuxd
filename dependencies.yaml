@@ -34,7 +34,7 @@ dependencies:
   # The Go release of the Fedora image, which downloads it, the EL images use
   # the go-toolset of their UBI release.
   - name: golang
-    version: 1.27.4
+    version: 1.27.5
     refPaths:
       - path: images/fedora/Dockerfile
         match: "^ARG GO_VERSION=go"
